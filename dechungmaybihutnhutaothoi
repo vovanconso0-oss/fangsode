@@ -1,0 +1,472 @@
+// const axios = require('axios');
+import path from 'path';
+import axios from 'axios';
+import puppeteer from 'puppeteer-core';
+import XLSX from 'xlsx';
+import { promises as fs } from 'fs';
+import readline from 'node:readline';
+import { HttpsProxyAgent } from "https-proxy-agent";
+import fetch from "node-fetch";
+
+
+
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const randomDelay = (min = 3000, max = 6000) =>
+  Math.floor(Math.random() * (max - min + 1)) + min;
+
+function pause(message = 'Nhấn Enter để tiếp tục...') {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout
+  });
+  return new Promise(resolve => {
+    rl.question(message, () => {
+      rl.close();
+      resolve();
+    });
+  });
+}
+
+async function waitRandom(min = 3000, max = 5000) {
+  const delay = Math.floor(Math.random() * (max - min + 1)) + min;
+  await new Promise(resolve => setTimeout(resolve, delay));
+}
+
+
+//// #MỞ PROFILE
+async function startProfile(profileId, options = {}) {
+  const { win_scale, win_pos, win_size, profileName } = options;
+
+  const params = new URLSearchParams();
+  if (win_scale) params.append('win_scale', win_scale);
+  if (win_pos) params.append('win_pos', win_pos);
+  if (win_size) params.append('win_size', win_size);
+
+  const url = `http://127.0.0.1:11393/api/v3/profiles/start/${profileId}?${params.toString()}`;
+
+  try {
+    const res = await axios.get(url);
+    const data = res.data;
+
+    if (!data.success || !data.data || !data.data.remote_debugging_address || data.data.success === false) {
+      console.error(`❌ Không mở được profile ${profileName || profileId}:`, data.message || 'Lỗi không xác định');
+      return null;
+    }
+
+    const remoteAddr = data.data.remote_debugging_address;
+    // console.log(`✅ ${profileName} mở tại ${remoteAddr}`);
+    return remoteAddr;
+  } catch (err) {
+    console.error(`❌ Lỗi khi gọi API mở profile ${profileName}:`, err.message);
+    return null;
+  }
+}
+/// ĐÓNG PROFILE
+async function closeProfile(profileId, profileName) {
+  for (let i = 0; i < 5; i++) {
+    await waitRandom();
+    try {
+      const response = await axios.get(`http://127.0.0.1:11393/api/v3/profiles/close/${profileId}`);
+      if (response.data.success) {
+        console.log(`✅${profileName} CLOSED !`);
+        return
+      } else {
+        console.warn(`⚠️ Không đóng được profile ${profileName}`);
+      }
+    } catch (error) {
+      console.error(`❌ Lỗi khi đóng profile ${profileName}:`, error.message);
+    }
+  }
+}
+
+// gõ nhanh
+async function typeXpathFast(page, xpath, text) {
+  
+  let element = await page.waitForSelector(`xpath/${xpath}`, 10000);
+
+  if (element) {
+
+    if (element) {
+      await element.click({ clickCount: 3 }); 
+      await element.evaluate(el => el.value = '');
+      await page.keyboard.type(text); 
+    } else {
+      console.log(`Không tìm thấy phần tử với XPath: ${xpath}`);
+    }
+  } else {
+    console.error(`Lỗi khi gõ văn bản vào XPath: ${xpath}`, error);
+  }
+}
+
+
+/// #CLICK XPATH GIỐNG NGƯỜI
+async function clickXpathLikeHuman(page, xpath, options = {}) {
+  
+  const randomDelayClick = Math.floor(Math.random() * (3000 - 1000 + 1)) + 1000;
+  await new Promise(resolve => setTimeout(resolve, randomDelayClick));
+  const { timeout = 5000, delayRange = [100, 300] } = options;
+
+  let element = await page.waitForSelector(`xpath/${xpath}`, { timeout });
+
+  if (element) {
+    const box = await element.boundingBox();
+    if (box) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    const delay = Math.floor(Math.random() * (delayRange[1] - delayRange[0] + 1)) + delayRange[0];
+    await new Promise(resolve => setTimeout(resolve, delay));
+    await element.click();
+  } else {
+    console.log(`Không tìm thấy XPath: ${xpath}`);
+  }
+}
+
+/////////////////////////////////////////////
+
+async function fangSodexSpam(remoteAddress, profileName, profileId, amountAcc, proxyAcc) {
+  let agent = null;
+  if (proxyAcc) {
+    agent = new HttpsProxyAgent(proxyAcc);
+    console.log(`[${profileName}] 🌐 Đã gán proxy: ${proxyAcc}`);
+  }
+
+  
+
+
+  try {
+    await delay(1000);
+    const browser = await puppeteer.connect({
+      browserURL: `http://${remoteAddress}`,
+      defaultViewport: null
+    });
+    await delay(2000);
+
+    //MetaMask unlock
+    let pages = await browser.pages();
+    let page;
+    for (const p of pages) {
+      try {
+        const title = await p.title();
+        if (title === 'New Tab') {
+          page = p;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    const xpathUnlocked = '//div[text()="Send" or text()="Gửi"]';
+    let doneUnlocked = false
+    for (let i = 0; i < 5; i++) {
+      try {
+        await waitRandom();
+        await page.goto('chrome-extension://mcohilncbfahbmgdjkbpemcciiolgcge/home.html', {
+          waitUntil: 'domcontentloaded'
+        });
+        console.log(`${profileName} Unlock wallet`);
+    
+        await typeXpathFast(page, '//input[@placeholder="Enter your password" or @type="password"]', 'Th28102802');
+        await waitRandom();    
+        await clickXpathLikeHuman(page, '//button[@type="submit"]', {
+          timeout: 17000,
+          delayRange: [200, 500]
+        });
+
+        await page.waitForSelector(`xpath/${xpathUnlocked}`, { timeout: 15000 });
+        doneUnlocked = true
+        break;
+    
+      } catch (err) {
+        console.error(`Lỗi khi unlock okxwl: ${err.message}`);
+        continue
+      }
+    }
+
+
+      try {
+        await waitRandom();
+        await page.goto('https://testnet.sodex.com/trade/spot/BTC_USDC', {
+          waitUntil: 'domcontentloaded'
+        });
+    
+      } catch (err) {
+        console.error(`Lỗi khi loadpage: ${err.message}`);
+      }
+    await waitRandom(9000,15000);
+    ///////////////////////////////////////////////////////////////////////
+
+    let headerAcc = null;
+
+    const browserInfo = await page.evaluate(() => ({
+      userAgent: navigator.userAgent || '',
+      language: navigator.language || '',
+      languages: navigator.languages || [],
+      platform: navigator.platform || '',
+      vendor: navigator.vendor || '',
+    }));
+
+    console.log(`[${profileName}] 🌐 Browser info:`, browserInfo);
+
+    await page.exposeFunction('saveHeaderToNode', (hdr) => {
+
+      const ua = browserInfo.userAgent || 'Mozilla/5.0';
+
+      const chromeMatch = ua.match(/Chrom(?:e|ium)\/(\d+)/);
+      const chromeVersion = chromeMatch ? chromeMatch[1] : '100';
+
+      const secChUa = `"Not/A)Brand";v="99", "Google Chrome";v="${chromeVersion}", "Chromium";v="${chromeVersion}"`;
+      const secChUaMobile = (typeof navigator !== 'undefined' && navigator.userAgentData && typeof navigator.userAgentData.mobile !== 'undefined')
+        ? (navigator.userAgentData.mobile ? '?1' : '?0')
+        : (/(Mobi|Android|iPhone|iPad|iPod)/i.test(ua) ? '?1' : '?0');
+
+      headerAcc = {
+        ...hdr,
+        'user-agent': ua,
+        'accept-language': (browserInfo.languages && browserInfo.languages.length) ? browserInfo.languages.join(',') : browserInfo.language || 'en-US',
+        'sec-ch-ua': secChUa,
+        'sec-ch-ua-mobile': secChUaMobile,
+        'sec-ch-ua-platform': browserInfo.platform ? `"${browserInfo.platform}"` : '"Windows"',
+        'origin': hdr['origin'] || 'https://testnet.sodex.com',
+        'referer': hdr['referer'] || 'https://testnet.sodex.com/'
+      };
+
+      console.log(`[${profileName}] ✅ Header đã ghép xong trên Node`);
+    });
+
+    await page.evaluate(() => {
+      (function () {
+        const targetUrl = 'list?symbol=BTC_USDC&page=1&size=1&state=9';
+        let headerAccSaved = null;
+
+        const origSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+        XMLHttpRequest.prototype.setRequestHeader = function (header, value) {
+          if (!this._headers) this._headers = {};
+          this._headers[header.toLowerCase()] = value;
+          return origSetRequestHeader.apply(this, arguments);
+        };
+
+        const origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (method, url) {
+          if (url && url.includes(targetUrl)) {
+            this.addEventListener('load', function () {
+              if (this.responseURL && this.responseURL.includes(targetUrl) && !headerAccSaved) {
+                const req = this._headers || {};
+                headerAccSaved = {
+                  accept: req['accept'] || 'application/json, text/plain, */*',
+                  authorization: req['authorization'] || '',
+                  'content-type': req['content-type'] || 'application/x-www-form-urlencoded',
+                  origin: req['origin'] || location.origin,
+                  referer: req['referer'] || location.href
+                };
+
+                try { window.__headerAccSaved = headerAccSaved; } catch (e) {}
+                try {
+                  if (window.saveHeaderToNode && typeof window.saveHeaderToNode === 'function') {
+                    window.saveHeaderToNode(headerAccSaved);
+                  }
+                } catch (e) {}
+
+                console.log('==== HEADER ĐÃ LẤY TỪ TRÌNH DUYỆT ====', headerAccSaved);
+              }
+            });
+          }
+          return origOpen.apply(this, arguments);
+        };
+      })();
+    });
+
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      console.log(`⏳ Thử lấy header lần ${attempt}...`);
+      try {
+        await page.waitForFunction(() => window.__headerAccSaved !== undefined, { timeout: 4000 });
+      } catch (err) {
+
+      }
+
+      if (!headerAcc) {
+        try {
+          const hdr = await page.evaluate(() => window.__headerAccSaved || null);
+          if (hdr) {
+            try { await page.evaluate(h => window.saveHeaderToNode && window.saveHeaderToNode(h), hdr); } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
+      if (headerAcc) {
+        console.log(`✅ Lấy header thành công ở lần ${attempt}`);
+        break;
+      }
+
+      await new Promise(r => setTimeout(r, 1000));
+    }
+
+    if (!headerAcc) {
+      console.error(`❌ Không lấy được header đầy đủ cho ${profileName}`);
+      return;
+    }
+
+    console.log('=> Header cuối cùng lấy được (node):', headerAcc);
+    const headerAccSaved = headerAcc;
+
+    console.log(`✅ Header cho ${profileName} đã sẵn sàng, bắt đầu vòng lặp spam...`);
+    ////////////////////////////////////
+    const amountAccNum = parseFloat(amountAcc) || 0;
+    const amountBuy = (0.0008 + amountAccNum).toString();
+    const amountSell = amountAccNum.toString();
+
+    async function sendMarketOrder(direction, totalAmount) {
+    try {
+        const payload = new URLSearchParams({
+        direction,
+        symbol: 'BTC_USDC',
+        totalAmount,
+        tradeType: 'MARKET',
+        timeInForce: 'IOC'
+        }).toString();
+
+        console.log(`[${profileName}] 🚀 Gửi request tạo lệnh ${direction} MARKET...`);
+        const res = await fetch('https://spot-v1.sodex.dev/pro/u/trade/order/create', {
+        method: "POST",
+        headers: {
+            ...headerAccSaved,
+            'content-type': 'application/x-www-form-urlencoded'
+        },
+        body: payload,
+        agent: agent
+        });
+
+        const json = await res.json();
+        console.log(`[${profileName}] ✅ Lệnh ${direction} thành công! Status: ${res.status}`);
+        console.log(`[${profileName}] 📦 Dữ liệu trả về:`, json);
+
+    } catch (err) {
+        console.error(`[${profileName}] ❌ Lỗi khi gửi lệnh ${direction} MARKET:`, err);
+    }
+    }
+
+    while (true) {
+    await sendMarketOrder('BUY', amountBuy);
+    await delay(2000 + Math.random() * 3000);
+    await sendMarketOrder('SELL', amountSell);
+    await delay(5000 + Math.random() * 5000); 
+    }
+
+  } catch (err) {
+    console.error(err);
+  } finally{
+    try {
+      await closeProfile(profileId, profileName);
+      await waitRandom();      
+    } catch (_) {}
+  }
+}
+
+
+////////////////MAIN
+async function runTurn() {
+  await new Promise(resolve => setTimeout(resolve, 1000));
+
+  try {
+    const filePath = path.join('D:', 'toolNodeJs', 'sodex_nodejs', 'data_load_sodex.xlsx');//D:\toolNodeJs\sodex_nodejs
+    const workbook = XLSX.readFile(filePath);
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+    const profileNames = [];
+    const profileIds = [];
+    const amountAccs = [];
+    const proxyAccs = [];
+
+    for (let i = 2; ; i++) {
+      const cellA = sheet[`A${i}`];
+      const cellB = sheet[`B${i}`];
+      const cellC = sheet[`C${i}`];
+      const cellD = sheet[`D${i}`];
+
+      if (!cellB) break;
+
+      const profileName = cellA ? cellA.v.toString().trim() : '';
+      const profileId = cellB.v.toString().trim();
+      const amountAcc = cellC ? parseFloat(cellC.v) : 0;
+      const proxyAcc = cellD ? cellD.v.toString().trim() : null;
+
+      profileNames.push(profileName);
+      profileIds.push(profileId);
+      amountAccs.push(amountAcc);
+      proxyAccs.push(proxyAcc);
+    }
+
+
+    const accPerTurn = 20;
+    for (let i = 0; i < profileIds.length; i += accPerTurn) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+
+      let idBeginturnacc = profileIds[i];
+      if (!idBeginturnacc || idBeginturnacc.length < 10) {
+        console.log("Không đủ acc để chạy. Kết thúc.");
+        break;
+      } else {
+        console.log(`\x1b[1;35m\nTURN BẮT ĐẦU TỪ: [ROW: ${i}] ${profileNames[i]}\x1b[0m`);
+      }
+
+      await waitRandom();
+
+      const remotes = [];
+      await Promise.all(
+        Array.from({ length: accPerTurn }).map(async (_, profileTh) => {
+          const profileId = profileIds[i + profileTh];
+          const profileName = profileNames[i + profileTh];
+          if (!profileId) return;
+
+          let x, y;
+          if (profileTh < 7) {
+            x = profileTh * 650;
+            y = 5;
+          } else if (profileTh >= 7 && profileTh < 14) {
+            x = (profileTh - 7) * 650;
+            y = 850;
+          } else {
+            x = (profileTh - 14) * 650;
+            y = 1700;
+          }
+
+          const winPos = `${x},${y}`;
+
+          const remote = await startProfile(profileId, {
+            win_scale: 1, //0.33,
+            win_pos: winPos,
+            win_size: '850,850',
+            profileName: profileName
+          });
+
+          remotes[profileTh] = remote || null;
+          if (!remote) console.error(`⚠️ Bỏ qua profile ${profileName} (${profileId}) - không mở được.`);
+        })
+      );
+
+      const openTasks = remotes.map((remote, profileTh) => {
+        if (remote) {
+          const wait = randomDelay();
+          const profileName = profileNames[i + profileTh];
+          const profileId = profileIds[i + profileTh];
+          const amountAcc = amountAccs[i + profileTh];
+          const proxyAcc = proxyAccs[i + profileTh];
+
+          console.log(`⏳ ${profileName} delay ${wait}ms before loading... `);
+          return delay(wait).then(() => fangSodexSpam(remote, profileName, profileId, amountAcc, proxyAcc));
+        }
+      });
+
+      await Promise.all(openTasks);
+
+      console.log(">> ĐÃ QUẤT XONG TURN ACC !!!");
+      console.log("Đang vào chạy turn tiếp theo...");
+    }
+
+  } catch (e) {
+    console.error(`Lỗi xảy ra trong khi chạy: ${e.message}`);
+  } finally {
+    console.log('Đã xong lô acc !!!');
+  }
+}
+
+runTurn();
